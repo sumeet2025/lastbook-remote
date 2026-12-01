@@ -14,6 +14,10 @@ public struct SavedItem: Codable, Identifiable, Hashable, Sendable {
     public var fileName: String
     public var bytes: Int64
     public var savedAt: Date
+    /// Host `Content-Length` at save time, when known (for a later freshness check).
+    public var sourceLength: Int64? = nil
+    /// Host `Last-Modified` at save time, when the listener sent one.
+    public var sourceLastModified: String? = nil
 
     public var kind: ItemKind { item.itemKind }
 
@@ -70,6 +74,14 @@ public actor OfflineStore {
         if need > free { throw LastbookError.storageCapExceeded(needed: need, available: free) }
     }
 
+    /// Throws when one more chunk (or any extra bytes) would go over the cap.
+    /// Used while downloading a file whose total size is not yet known.
+    public func checkRoomForAdditional(_ extra: Int64) throws {
+        if extra <= 0 { return }
+        let free = available()
+        if extra > free { throw LastbookError.storageCapExceeded(needed: extra, available: free) }
+    }
+
     /// Download one library file (resumable) and record it. `progress` gets (bytesDone, total).
     @discardableResult
     public func save(_ item: LibraryItem, server: ServerProfile, client: LastbookClient,
@@ -102,6 +114,7 @@ public actor OfflineStore {
                 try checkRoom(for: total, partialAlready: done)
             }
             if data.isEmpty { break }
+            try checkRoomForAdditional(Int64(data.count))
             try handle.write(contentsOf: data)
             done += Int64(data.count)
             progress?(done, max(total, done))
@@ -115,8 +128,45 @@ public actor OfflineStore {
         if FileManager.default.fileExists(atPath: final.path) { try FileManager.default.removeItem(at: final) }
         try FileManager.default.moveItem(at: part, to: final)
 
+        var sourceLength: Int64? = total > 0 ? total : done
+        var sourceLastModified: String?
+        if let head = try? await client.head(path: path) {
+            sourceLength = head.contentLength ?? sourceLength
+            sourceLastModified = head.lastModified
+        }
         let saved = SavedItem(id: SavedItem.makeID(server: server.id, item: item.id), serverID: server.id,
-                              serverName: server.name, item: item, fileName: fileName, bytes: done, savedAt: Date())
+                              serverName: server.name, item: item, fileName: fileName, bytes: done, savedAt: Date(),
+                              sourceLength: sourceLength, sourceLastModified: sourceLastModified)
+        items.append(saved)
+        try writeIndex()
+        return saved
+    }
+
+    /// Move a file already downloaded (a background `URLSession` temp file) into the store and index it.
+    /// The caller must have already moved the session's ephemeral download URL to a stable temporary path.
+    @discardableResult
+    public func adoptDownloadedFile(_ source: URL, item: LibraryItem, server: ServerProfile,
+                                    head: FileHead? = nil) throws -> SavedItem {
+        if let existing = saved(server: server.id, item: item.id) {
+            try? FileManager.default.removeItem(at: source)
+            return existing
+        }
+        guard let path = item.path, !path.isEmpty else { throw LastbookError.notFound("This item has no file to save.") }
+        let bytes = Self.size(of: source)
+        try checkRoom(for: bytes)
+        let fileName = Self.fileName(server: server.id, itemID: item.id, path: path)
+        let final = folder.appendingPathComponent(fileName)
+        if FileManager.default.fileExists(atPath: final.path) { try FileManager.default.removeItem(at: final) }
+        do {
+            try FileManager.default.moveItem(at: source, to: final)
+        } catch {
+            try FileManager.default.copyItem(at: source, to: final)
+            try? FileManager.default.removeItem(at: source)
+        }
+        let saved = SavedItem(id: SavedItem.makeID(server: server.id, item: item.id), serverID: server.id,
+                              serverName: server.name, item: item, fileName: fileName, bytes: Self.size(of: final),
+                              savedAt: Date(), sourceLength: head?.contentLength ?? bytes,
+                              sourceLastModified: head?.lastModified)
         items.append(saved)
         try writeIndex()
         return saved

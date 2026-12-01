@@ -37,7 +37,10 @@ public struct LastbookClient: Sendable {
 
     /// `path` is already percent-encoded and starts with `/`.
     public func url(encodedPath path: String, query: [URLQueryItem] = []) -> URL {
-        var c = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)!
+        var c = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) ?? URLComponents()
+        if c.scheme == nil { c.scheme = baseURL.scheme }
+        if c.host == nil { c.host = baseURL.host }
+        if c.port == nil { c.port = baseURL.port }
         c.percentEncodedPath = path
         if !query.isEmpty {
             // URLQueryItem leaves '+' and '&' alone in values; encode them so the server reads them literally.
@@ -46,7 +49,9 @@ public struct LastbookClient: Sendable {
                 return "\(PathEncoding.encode(component: item.name))=\(v)"
             }.joined(separator: "&")
         }
-        return c.url!
+        if let built = c.url { return built }
+        if let relative = URL(string: path, relativeTo: baseURL)?.absoluteURL { return relative }
+        return baseURL
     }
 
     /// The URL of a library file (`documents/x.pdf`, `videos/y.mp4`, a thumbnail).
@@ -113,11 +118,35 @@ public struct LastbookClient: Sendable {
 
     public func assistantStatus() async throws -> AssistantStatus { try await get("/api/assistant/status") }
 
-    /// Size of a library file from a HEAD request, when the catalog did not say.
-    public func contentLength(path libraryPath: String) async throws -> Int64? {
+    /// Size and Last-Modified of a library file from a HEAD request.
+    public func head(path libraryPath: String) async throws -> FileHead {
         let (_, resp) = try await send(authorizedRequest(fileURL(path: libraryPath), method: "HEAD"))
         let len = resp.expectedContentLength
-        return len >= 0 ? len : nil
+        return FileHead(
+            contentLength: len >= 0 ? len : nil,
+            lastModified: resp.value(forHTTPHeaderField: "Last-Modified")
+        )
+    }
+
+    /// Size of a library file from a HEAD request, when the catalog did not say.
+    public func contentLength(path libraryPath: String) async throws -> Int64? {
+        try await head(path: libraryPath).contentLength
+    }
+
+    /// An H.264 copy of `itemID` if the host serves one on a shared path. Lastbook's local
+    /// iPad copies live under `derived/video-compat/h264-v1/`, which the share listener does
+    /// not allow today; this still probes those paths so a later allowlist change is picked up.
+    public func h264SidecarPath(itemID: String) async -> String? {
+        for path in VideoSidecar.candidatePaths(itemID: itemID) {
+            do {
+                if let len = try await head(path: path).contentLength, len > 0 { return path }
+            } catch LastbookError.notFound, LastbookError.notShared, LastbookError.accessDenied, LastbookError.hostNameRefused {
+                continue
+            } catch {
+                continue
+            }
+        }
+        return nil
     }
 
     /// Bytes `[from, from+count)` of a library file (`Range` request; the listener answers 206).

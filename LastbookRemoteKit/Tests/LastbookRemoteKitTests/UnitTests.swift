@@ -19,6 +19,15 @@ final class AccessLinkTests: XCTestCase {
         XCTAssertEqual(l?.displayAddress, "[fd7a:115c:a1e0::1]:8890")
     }
 
+
+    func testHTTPSKeepsSchemeAndDefaultPort() {
+        let l = AccessLink.parse("https://192.168.1.20/?key=k")
+        XCTAssertEqual(l?.scheme, "https")
+        XCTAssertEqual(l?.port, 443)
+        let named = AccessLink.parse("https://192.168.1.20:8890/?key=k")
+        XCTAssertEqual(named?.port, 8890)
+        XCTAssertEqual(named?.scheme, "https")
+    }
     func testRejectsLinkWithoutKey() {
         XCTAssertNil(AccessLink.parse("http://192.168.1.20:8890/"))
         XCTAssertNil(AccessLink.parse(""))
@@ -77,6 +86,16 @@ final class URLTests: XCTestCase {
         XCTAssertEqual(ServerProfile(name: "x", host: "100.64.0.8", port: 8891).baseURL?.absoluteString, "http://100.64.0.8:8891/")
         XCTAssertEqual(ServerProfile(name: "x", host: "fd7a:115c:a1e0::1").baseURL?.absoluteString, "http://[fd7a:115c:a1e0::1]:8890/")
     }
+
+    func testHTTPSProfileAndClientURL() {
+        let p = ServerProfile(name: "x", host: "192.168.1.20", port: 8890, scheme: "https")
+        XCTAssertEqual(p.baseURL?.absoluteString, "https://192.168.1.20:8890/")
+        XCTAssertEqual(p.scheme, "https")
+        let c = LastbookClient(baseURL: p.baseURL!, key: "k")
+        XCTAssertEqual(c.fileURL(path: "documents/a.pdf").absoluteString, "https://192.168.1.20:8890/documents/a.pdf")
+        XCTAssertEqual(c.url(encodedPath: "/api/health").absoluteString, "https://192.168.1.20:8890/api/health")
+    }
+
 }
 
 final class ModelTests: XCTestCase {
@@ -196,7 +215,43 @@ final class StoreTests: XCTestCase {
             XCTAssertEqual(e, .storageCapExceeded(needed: 1001, available: 1000))
         }
     }
+
+    func testRunningCapWhenSizeUnknown() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = OfflineStore(folder: dir, cap: 100)
+        // Pretend a partial download already used 80 bytes of the cap.
+        let part = dir.appendingPathComponent("partial.bin.part")
+        try Data(repeating: 1, count: 80).write(to: part)
+        try await store.checkRoomForAdditional(20)
+        do {
+            try await store.checkRoomForAdditional(21)
+            XCTFail("expected cap error")
+        } catch let e as LastbookError {
+            XCTAssertEqual(e, .storageCapExceeded(needed: 21, available: 20))
+        }
+    }
+
+    func testAdoptDownloadedFile() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = OfflineStore(folder: dir, cap: 10_000)
+        let src = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
+        let payload = Data(repeating: 7, count: 50)
+        try payload.write(to: src)
+        let server = ServerProfile(name: "Mac", host: "10.0.0.1")
+        let item = LibraryItem(id: "doc-1", title: "Guide", kind: "pdf", path: "documents/g.pdf", bytes: 50)
+        let saved = try await store.adoptDownloadedFile(src, item: item, server: server, head: FileHead(contentLength: 50, lastModified: "Tue, 01 Dec 2026 07:00:00 GMT"))
+        XCTAssertEqual(saved.bytes, 50)
+        XCTAssertEqual(saved.sourceLength, 50)
+        XCTAssertEqual(saved.sourceLastModified, "Tue, 01 Dec 2026 07:00:00 GMT")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.folder.appendingPathComponent(saved.fileName).path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: src.path))
+        let all = await store.all()
+        XCTAssertEqual(all.count, 1)
+    }
 }
+
 
 final class UnreachableTests: XCTestCase {
     func testStoppedHostIsUnreachable() async throws {
@@ -250,5 +305,24 @@ final class ScannedLinkTests: XCTestCase {
         XCTAssertEqual(AccessLink.inspect(""), .notALink)
         XCTAssertEqual(AccessLink.inspect("https://example.com/menu"), .missingKey)
         if case .link = AccessLink.inspect("192.168.1.20:8890/?key=z") {} else { XCTFail("bare address with key") }
+    }
+}
+
+
+final class FileHeadTests: XCTestCase {
+    func testMatchesOnLengthAndDate() {
+        let head = FileHead(contentLength: 100, lastModified: "A")
+        XCTAssertTrue(head.matches(bytes: 100, lastModified: "A"))
+        XCTAssertFalse(head.matches(bytes: 100, lastModified: "B"))
+        XCTAssertFalse(head.matches(bytes: 99, lastModified: "A"))
+        XCTAssertTrue(FileHead(contentLength: 100, lastModified: nil).matches(bytes: 100, lastModified: nil))
+        XCTAssertFalse(FileHead(contentLength: 100, lastModified: nil).matches(bytes: 99, lastModified: nil))
+        XCTAssertFalse(FileHead(contentLength: nil, lastModified: nil).matches(bytes: 10, lastModified: nil))
+    }
+
+    func testSidecarPaths() {
+        XCTAssertEqual(VideoSidecar.candidatePaths(itemID: "vid-h264"), ["derived/video-compat/h264-v1/vid-h264.mp4"])
+        XCTAssertEqual(VideoSidecar.candidatePaths(itemID: "water guide/1"), ["derived/video-compat/h264-v1/water_guide_1.mp4"])
+        XCTAssertEqual(VideoSidecar.candidatePaths(itemID: ""), [])
     }
 }
