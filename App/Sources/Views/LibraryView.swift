@@ -12,6 +12,7 @@ enum Route: Hashable {
 /// One open library: Browse, Search, Videos, the host's full Lastbook app, and Downloaded.
 struct LibraryView: View {
     @EnvironmentObject var model: AppModel
+    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var session: LibrarySession
     @State private var tab: Tab = .browse
 
@@ -33,6 +34,11 @@ struct LibraryView: View {
             }
         }
         .task { await session.connect() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active, session.isConnected {
+                Task { await session.refreshChatAvailability() }
+            }
+        }
     }
 
     private var tabs: some View {

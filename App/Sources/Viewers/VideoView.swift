@@ -67,7 +67,7 @@ struct VideoView: View {
             problem = "This video has no file."
             return
         }
-        let url: URL
+        var url: URL
         let report: VideoFormatReport?
         switch source {
         case .local(_, let file):
@@ -87,13 +87,17 @@ struct VideoView: View {
             }
         }
         if let f = report?.unplayableFormat(av1Hardware: VideoSupport.hasAV1Decoder) {
-            if f == "WebM" || f == "Matroska (MKV)" {
-                problem = "This video is a \(f) file, which iOS can't play. Play it on the computer instead."
+            if case .remote(_, _, let client) = source, let side = await client.h264SidecarPath(itemID: item.id) {
+                url = client.keyedURL(path: side)
             } else {
-                problem = "This video is in the \(f) format, which this \(UIDevice.current.model) can't play. "
-                    + "Lastbook doesn't offer an H.264 copy of it yet. Play it on the computer, or on a device with an AV1 hardware decoder (iPhone 15 Pro or later, recent M-series iPads)."
+                if f == "WebM" || f == "Matroska (MKV)" {
+                    problem = "This video is a \(f) file, which iOS can't play. Play it on the computer instead."
+                } else {
+                    problem = "This video is in the \(f) format, which this \(UIDevice.current.model) can't play. "
+                        + "Lastbook doesn't offer an H.264 copy of it yet. Play it on the computer, or on a device with an AV1 hardware decoder (iPhone 15 Pro or later, recent M-series iPads)."
+                }
+                return
             }
-            return
         }
         let playerItem = AVPlayerItem(url: url)
         statusObservation = playerItem.observe(\.status, options: [.new]) { obj, _ in

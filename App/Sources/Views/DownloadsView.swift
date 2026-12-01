@@ -14,6 +14,11 @@ struct DownloadsView: View {
                     Text("\(Format.size(model.usedBytes) ?? "Nothing") used of \(Format.size(model.storageCap) ?? "0") offline limit")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                    if let free = DeviceConditions.importantFreeBytes() {
+                        Text("\(Format.size(free) ?? "Some") free on this device")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .accessibilityElement(children: .combine)
             } footer: {
@@ -60,17 +65,25 @@ struct DownloadsView: View {
         .task { await model.refreshSaved() }
     }
 
-    /// Saved items grouped by the library they came from.
+    /// Saved items grouped by library id, so two libraries with the same name stay separate.
     private var groups: [SavedGroup] {
-        let byServer = Dictionary(grouping: model.saved, by: { $0.serverName })
-        return byServer.keys.sorted().map { SavedGroup(name: $0, items: byServer[$0] ?? []) }
+        let byServer = Dictionary(grouping: model.saved, by: { $0.serverID })
+        return byServer.keys.sorted { a, b in
+            let na = byServer[a]?.first?.serverName ?? ""
+            let nb = byServer[b]?.first?.serverName ?? ""
+            if na != nb { return na.localizedStandardCompare(nb) == .orderedAscending }
+            return a.uuidString < b.uuidString
+        }.map { id in
+            let items = byServer[id] ?? []
+            return SavedGroup(id: id, name: items.first?.serverName ?? "Library", items: items)
+        }
     }
 }
 
 struct SavedGroup: Identifiable {
+    let id: UUID
     let name: String
     let items: [SavedItem]
-    var id: String { name }
 }
 
 struct SavedRow: View {

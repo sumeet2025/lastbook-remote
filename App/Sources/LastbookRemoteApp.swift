@@ -1,8 +1,19 @@
 import AVFoundation
 import SwiftUI
+import UIKit
+
+
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication,
+                     handleEventsForBackgroundURLSession identifier: String,
+                     completionHandler: @escaping () -> Void) {
+        BackgroundDownloads.shared.backgroundCompletionHandler = completionHandler
+    }
+}
 
 @main
 struct LastbookRemoteApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var model = AppModel()
 
     init() {

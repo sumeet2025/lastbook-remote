@@ -13,6 +13,7 @@ struct AddServerView: View {
     @State private var name = ""
     @State private var host = ""
     @State private var port = "8890"
+    @State private var scheme = "http"
     @State private var key = ""
     @State private var testing = false
     @State private var result: TestResult?
@@ -79,7 +80,11 @@ struct AddServerView: View {
                     Text("Or enter it by hand")
                 } footer: {
                     if !host.isEmpty {
-                        Label(HostAddress.advice(for: hostKind), systemImage: HostAddress.isAllowed(hostKind) ? "checkmark.circle" : "exclamationmark.triangle")
+                        Label(
+                            HostAddress.advice(for: hostKind)
+                                + (scheme == "https" ? " This link uses HTTPS. Lastbook still serves plain HTTP today, so the connection will fail until the host offers TLS." : ""),
+                            systemImage: HostAddress.isAllowed(hostKind) ? "checkmark.circle" : "exclamationmark.triangle"
+                        )
                             .foregroundStyle(HostAddress.isAllowed(hostKind) ? Color.secondary : Color.orange)
                     } else {
                         Text("Away from home, turn on Tailscale on both devices and use the computer's Tailscale IP (100.x.y.z). Lastbook accepts only IP addresses today, not names. Never forward the port to the internet.")
@@ -129,6 +134,7 @@ struct AddServerView: View {
         name = e.name
         host = e.host
         port = String(e.port)
+        scheme = e.scheme == "https" ? "https" : "http"
         key = model.key(for: e) ?? ""
     }
 
@@ -142,6 +148,7 @@ struct AddServerView: View {
     private func fill(_ l: AccessLink) {
         host = l.host
         port = String(l.port)
+        scheme = l.scheme == "https" ? "https" : "http"
         key = l.key
         if name.isEmpty { name = "Lastbook on \(l.host)" }
         result = nil
@@ -151,7 +158,7 @@ struct AddServerView: View {
         guard let p = portNumber else { return nil }
         let n = name.trimmingCharacters(in: .whitespaces)
         return ServerProfile(id: existing?.id ?? UUID(), name: n.isEmpty ? "Lastbook on \(host)" : n,
-                             host: host, port: p, addedAt: existing?.addedAt ?? Date())
+                             host: host, port: p, scheme: scheme, addedAt: existing?.addedAt ?? Date())
     }
 
     private func test() async {

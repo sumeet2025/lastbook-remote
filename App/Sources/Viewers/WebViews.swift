@@ -1,5 +1,6 @@
 import LastbookRemoteKit
 import SwiftUI
+import UIKit
 import WebKit
 
 enum WebViewSupport {
@@ -21,6 +22,28 @@ enum WebViewSupport {
         }
     }
 
+    /// Hides Lastbook's Chat entry points (`#/ask`, `data-nav="ask"`, the home Chat banner)
+    /// and sends a `#/ask` hash back to the library home.
+    static let hideChatScript = """
+    (function() {
+      function hide() {
+        document.querySelectorAll('[data-nav="ask"], a[href="#/ask"], a[href^="#/ask"], .banner.chatb').forEach(function(el) {
+          el.style.display = 'none';
+          el.setAttribute('hidden', 'hidden');
+          el.setAttribute('aria-hidden', 'true');
+        });
+        if ((location.hash || '').indexOf('#/ask') === 0) {
+          location.hash = '#/';
+        }
+      }
+      hide();
+      if (document.documentElement) {
+        try { new MutationObserver(hide).observe(document.documentElement, { childList: true, subtree: true }); } catch (e) {}
+      }
+      addEventListener('hashchange', hide);
+    })();
+    """
+
     /// Empty the web views' caches (keeps cookies, so libraries stay connected).
     @MainActor
     static func clearCaches() {
@@ -35,17 +58,21 @@ struct WebView: UIViewRepresentable {
     let fileURL: URL?
     var onError: ((Error) -> Void)?
     var onLoading: ((Bool) -> Void)?
+    /// When true, hide the host web app's Chat nav and bounce `#/ask` back to the library.
+    var hideChat: Bool = false
 
-    init(request: URLRequest, onError: ((Error) -> Void)? = nil, onLoading: ((Bool) -> Void)? = nil) {
+    init(request: URLRequest, onError: ((Error) -> Void)? = nil, onLoading: ((Bool) -> Void)? = nil, hideChat: Bool = false) {
         self.request = request
         self.fileURL = nil
         self.onError = onError
         self.onLoading = onLoading
+        self.hideChat = hideChat
     }
 
     init(fileURL: URL) {
         self.request = nil
         self.fileURL = fileURL
+        self.hideChat = false
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -56,11 +83,18 @@ struct WebView: UIViewRepresentable {
         config.allowsInlineMediaPlayback = true
         config.allowsPictureInPictureMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
+        if hideChat {
+            let js = WebViewSupport.hideChatScript
+            config.userContentController.addUserScript(WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+            config.userContentController.addUserScript(WKUserScript(source: js, injectionTime: .atDocumentEnd, forMainFrameOnly: false))
+        }
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = context.coordinator
         view.uiDelegate = context.coordinator
         view.allowsBackForwardNavigationGestures = true
+        #if DEBUG
         view.isInspectable = true
+        #endif
         if let fileURL {
             view.loadFileURL(fileURL, allowingReadAccessTo: fileURL.deletingLastPathComponent())
         } else if let request {
@@ -110,25 +144,37 @@ struct HostWebAppView: View {
     @State private var reload = 0
 
     var body: some View {
-        ZStack {
-            if ready {
-                WebView(request: URLRequest(url: session.client.webAppURL), onError: { e in error = e })
-                    .id(reload)
-            } else {
-                ProgressView()
+        VStack(spacing: 0) {
+            if !session.chatAvailable {
+                Text("Chat isn't shared from this computer")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(Color(uiColor: .secondarySystemBackground))
+                    .accessibilityLabel(String(localized: "Chat isn't shared from this computer"))
             }
-            if let error {
-                VStack(spacing: 12) {
-                    Text(error.localizedDescription).multilineTextAlignment(.center)
-                    Button("Reload") {
-                        self.error = nil
-                        reload += 1
-                    }
-                    .buttonStyle(.borderedProminent)
+            ZStack {
+                if ready {
+                    WebView(request: URLRequest(url: session.client.webAppURL), onError: { e in error = e }, hideChat: !session.chatAvailable)
+                        .id("\(reload)-\(session.chatAvailable)")
+                } else {
+                    ProgressView()
                 }
-                .padding()
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-                .padding()
+                if let error {
+                    VStack(spacing: 12) {
+                        Text(error.localizedDescription).multilineTextAlignment(.center)
+                        Button("Reload") {
+                            self.error = nil
+                            reload += 1
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    .padding()
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    .padding()
+                }
             }
         }
         .navigationTitle("Lastbook")
@@ -146,6 +192,10 @@ struct HostWebAppView: View {
         .task {
             await WebViewSupport.installKeyCookie(session.client, in: WKWebsiteDataStore.default().httpCookieStore)
             ready = true
+        }
+        .onChange(of: session.chatAvailable) { _, _ in
+            error = nil
+            reload += 1
         }
     }
 }

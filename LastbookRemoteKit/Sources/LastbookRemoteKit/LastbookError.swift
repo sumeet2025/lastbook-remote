@@ -57,7 +57,7 @@ public enum LastbookError: Error, Equatable, Sendable, LocalizedError {
         }
     }
 
-    static func from(urlError e: URLError) -> LastbookError {
+    public static func from(urlError e: URLError) -> LastbookError {
         switch e.code {
         case .cancelled: return .cancelled
         case .timedOut: return .timedOut

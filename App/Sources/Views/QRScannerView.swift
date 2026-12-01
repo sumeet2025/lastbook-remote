@@ -91,7 +91,11 @@ struct QRScannerSheet: View {
             access = DataScannerViewController.isAvailable ? .allowed : .denied
         case .notDetermined:
             let granted = await AVCaptureDevice.requestAccess(for: .video)
-            access = granted ? .allowed : .denied
+            if granted {
+                access = DataScannerViewController.isAvailable ? .allowed : .unsupported
+            } else {
+                access = .denied
+            }
         default:
             access = .denied
         }

@@ -36,6 +36,13 @@ struct ItemView: View {
             }
         }
         .task(id: attempt) {
+            if let saved = model.savedItem(server: session.profile.id, item: item.id) {
+                var local = saved.item
+                if local.hits == nil { local.hits = item.hits }
+                full = local
+                error = nil
+                return
+            }
             do {
                 // Cards from lists can lack the path and size; the catalog record has both.
                 let doc = try await session.client.item(item.id)
@@ -44,15 +51,27 @@ struct ItemView: View {
                 full = merged
                 error = nil
             } catch {
-                self.error = error
-                session.report(error)
+                if let saved = model.savedItem(server: session.profile.id, item: item.id) {
+                    var local = saved.item
+                    if local.hits == nil { local.hits = item.hits }
+                    full = local
+                    error = nil
+                } else {
+                    self.error = error
+                    session.report(error)
+                }
             }
         }
     }
 
     @ViewBuilder
     private func viewer(for item: LibraryItem) -> some View {
-        let source = DocumentSource.remote(item: item, server: session.profile.id, client: session.client)
+        let source: DocumentSource = {
+            if let saved = model.savedItem(server: session.profile.id, item: item.id) {
+                return .local(item: item, file: model.localURL(for: saved))
+            }
+            return .remote(item: item, server: session.profile.id, client: session.client)
+        }()
         switch item.itemKind {
         case .pdf:
             PDFDocumentView(source: source, initialPage: item.hits?.compactMap(\.page).first)
@@ -106,6 +125,8 @@ struct SaveForOfflineButton: View {
     @State private var size: Int64?
     @State private var checking = false
     @State private var unplayable: String?
+    @State private var warning: String?
+    @State private var itemToSave: LibraryItem?
 
     var body: some View {
         if model.savedItem(server: session.profile.id, item: item.id) != nil {
@@ -128,7 +149,7 @@ struct SaveForOfflineButton: View {
             .disabled(checking)
             .confirmationDialog(title, isPresented: $confirming, titleVisibility: .visible) {
                 if unplayable == nil {
-                    Button("Save \(Format.size(size) ?? "")") { model.startSave(item, in: session) }
+                    Button("Save \(Format.size(size) ?? "")") { model.startSave(itemToSave ?? item, in: session) }
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
@@ -146,6 +167,12 @@ struct SaveForOfflineButton: View {
         var s = "It will use \(Format.size(size) ?? "an unknown amount of") storage."
         let left = model.storageCap - model.usedBytes
         s += " \(Format.size(max(0, left)) ?? "Nothing") is left under your offline limit."
+        if let free = DeviceConditions.importantFreeBytes() {
+            s += " This device has \(Format.size(free) ?? "some") free."
+        }
+        if let warning {
+            s += " \(warning)"
+        }
         s += " Saved items open without a connection; search, links and Chat still need the computer."
         return s
     }
@@ -153,13 +180,41 @@ struct SaveForOfflineButton: View {
     private func prepare() async {
         checking = true
         defer { checking = false }
+        var target = item
         size = item.bytes
         if size == nil, let path = item.path { size = try? await session.client.contentLength(path: path) }
         unplayable = nil
+        warning = nil
         if item.itemKind == .video, let path = item.path,
-           let report = try? await session.client.videoFormats(path: path) {
-            unplayable = report.unplayableFormat(av1Hardware: VideoSupport.hasAV1Decoder)
+           let report = try? await session.client.videoFormats(path: path),
+           let format = report.unplayableFormat(av1Hardware: VideoSupport.hasAV1Decoder) {
+            if let side = await session.client.h264SidecarPath(itemID: item.id) {
+                target.path = side
+                size = (try? await session.client.contentLength(path: side)) ?? size
+            } else {
+                unplayable = format
+            }
+        }
+        itemToSave = target
+        if unplayable == nil {
+            warning = await Self.warning(forBytes: size, capLeft: model.storageCap - model.usedBytes)
         }
         confirming = true
+    }
+
+    static func warning(forBytes size: Int64?, capLeft: Int64) async -> String? {
+        var notes: [String] = []
+        let flags = await DeviceConditions.pathFlags()
+        if let size, size >= 200 * 1024 * 1024, flags.expensive || flags.constrained {
+            notes.append("This is a large download on a cellular or Low Data network.")
+        }
+        if let size, let free = DeviceConditions.importantFreeBytes() {
+            let leftover = free - size
+            if leftover < 1024 * 1024 * 1024 {
+                notes.append("Saving it would leave little free space on this device (\(Format.size(max(0, leftover)) ?? "almost none") left).")
+            }
+        }
+        _ = capLeft
+        return notes.isEmpty ? nil : notes.joined(separator: " ")
     }
 }

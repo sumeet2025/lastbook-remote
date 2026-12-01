@@ -52,6 +52,9 @@ final class AppModel: ObservableObject {
                             directory: caches.appendingPathComponent("HTTP", isDirectory: true))
         servers = serverStore.load()
         Task { await refreshSaved() }
+        BackgroundDownloads.shared.onStoreChanged = { [weak self] in
+            Task { await self?.refreshSaved() }
+        }
         if let last = UserDefaults.standard.string(forKey: Self.lastServerKey),
            let p = servers.first(where: { $0.id.uuidString == last }) {
             open(p)
@@ -118,11 +121,11 @@ final class AppModel: ObservableObject {
         let client = session.client
         downloadTasks[id] = Task { [weak self] in
             do {
-                try await store.save(item, server: profile, client: client) { done, total in
+                _ = try await BackgroundDownloads.shared.save(item, server: profile, client: client, store: store) { done, total in
                     Task { @MainActor in self?.downloads[id] = DownloadProgress(done: done, total: total) }
                 }
             } catch LastbookError.cancelled {
-                // Kept as a partial file; saving again resumes it.
+                // The person cancelled; cancelSave discards the partial after this task ends.
             } catch is CancellationError {
             } catch {
                 self?.alert = AppAlert(title: "Not saved", message: error.localizedDescription)
@@ -135,11 +138,14 @@ final class AppModel: ObservableObject {
 
     func cancelSave(server: UUID, item: LibraryItem) {
         let id = SavedItem.makeID(server: server, item: item.id)
-        downloadTasks[id]?.cancel()
+        let task = downloadTasks[id]
         downloadTasks[id] = nil
         downloads[id] = nil
         let store = offline
         Task {
+            task?.cancel()
+            BackgroundDownloads.shared.cancel(id: id)
+            _ = await task?.value
             await store.discardPartial(server: server, item: item)
             await refreshSaved()
         }

@@ -30,7 +30,7 @@ final class LibrarySession: ObservableObject {
         do {
             let summary = try await client.testConnection()
             status = .connected(summary)
-            chatAvailable = (try? await client.assistantStatus())?.chatAvailable ?? false
+            await refreshChatAvailability()
         } catch let e as LastbookError {
             status = .failed(e)
         } catch {
@@ -43,5 +43,10 @@ final class LibrarySession: ObservableObject {
         if let e = error as? LastbookError, e.isConnectivity || e == .accessDenied {
             status = .failed(e)
         }
+    }
+
+    /// Re-check whether the host is sharing Chat and whether the model is answering.
+    func refreshChatAvailability() async {
+        chatAvailable = (try? await client.assistantStatus())?.chatAvailable ?? false
     }
 }

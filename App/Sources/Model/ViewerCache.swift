@@ -10,6 +10,7 @@ final class ViewerCache: @unchecked Sendable {
     let folder: URL
     /// Keep the folder under this size by deleting the oldest files.
     let limit: Int64 = 500 * 1024 * 1024
+    static let chunkSize: Int64 = 8 * 1024 * 1024
 
     init() {
         folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -22,30 +23,54 @@ final class ViewerCache: @unchecked Sendable {
         let ext = (path as NSString).pathExtension
         let name = "\(server.uuidString)-\(Self.hash(item.id + "|" + path))" + (ext.isEmpty ? "" : ".\(ext)")
         let dest = folder.appendingPathComponent(name)
-        if FileManager.default.fileExists(atPath: dest.path) {
-            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: dest.path)
-            return dest
-        }
-        var request = client.authorizedRequest(client.fileURL(path: path))
-        request.timeoutInterval = 60
-        let tmp: URL
-        let response: URLResponse
+        let metaURL = folder.appendingPathComponent(name + ".meta")
+
+        var remote: FileHead?
         do {
-            (tmp, response) = try await client.session.download(for: request)
-        } catch let e as URLError {
-            throw e.code == .cancelled ? LastbookError.cancelled : LastbookError.unreachable(e.localizedDescription)
+            remote = try await client.head(path: path)
+        } catch let e as LastbookError where e.isConnectivity || e == .timedOut {
+            if FileManager.default.fileExists(atPath: dest.path) {
+                try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: dest.path)
+                return dest
+            }
+            throw e
         }
-        guard let http = response as? HTTPURLResponse else { throw LastbookError.badResponse }
-        guard (200..<300).contains(http.statusCode) else {
-            try? FileManager.default.removeItem(at: tmp)
-            switch http.statusCode {
-            case 403: throw LastbookError.accessDenied
-            case 404: throw LastbookError.notFound(nil)
-            default: throw LastbookError.server(status: http.statusCode, message: nil)
+
+        if FileManager.default.fileExists(atPath: dest.path) {
+            let localBytes = Self.size(of: dest)
+            let cached = Self.loadHead(metaURL)
+            if let remote, remote.matches(bytes: localBytes, lastModified: cached?.lastModified) {
+                try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: dest.path)
+                return dest
             }
         }
-        try? FileManager.default.removeItem(at: dest)
-        try FileManager.default.moveItem(at: tmp, to: dest)
+
+        let part = folder.appendingPathComponent(name + ".part")
+        var done = Self.size(of: part)
+        var total = remote?.contentLength ?? -1
+        if !FileManager.default.fileExists(atPath: part.path) {
+            _ = FileManager.default.createFile(atPath: part.path, contents: nil)
+        }
+        let handle = try FileHandle(forWritingTo: part)
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        while total < 0 || done < total {
+            try Task.checkCancellation()
+            let want = total > 0 ? min(Self.chunkSize, total - done) : Self.chunkSize
+            let (data, reported) = try await client.range(path: path, from: done, count: want)
+            if let r = reported, r > 0, total <= 0 { total = r }
+            if data.isEmpty { break }
+            try handle.write(contentsOf: data)
+            done += Int64(data.count)
+            if total < 0 && Int64(data.count) < want { break }
+        }
+        try handle.synchronize()
+        try handle.close()
+        if FileManager.default.fileExists(atPath: dest.path) { try FileManager.default.removeItem(at: dest) }
+        try FileManager.default.moveItem(at: part, to: dest)
+        if let remote {
+            Self.saveHead(remote, to: metaURL)
+        }
         trim()
         return dest
     }
@@ -59,6 +84,7 @@ final class ViewerCache: @unchecked Sendable {
         let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey]
         guard let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys) else { return }
         var entries = files.compactMap { url -> (URL, Int64, Date)? in
+            if url.pathExtension == "meta" || url.pathExtension == "part" { return nil }
             guard let v = try? url.resourceValues(forKeys: Set(keys)) else { return nil }
             return (url, Int64(v.fileSize ?? 0), v.contentModificationDate ?? .distantPast)
         }
@@ -66,7 +92,23 @@ final class ViewerCache: @unchecked Sendable {
         entries.sort { $0.2 < $1.2 }
         for e in entries where total > limit {
             try? FileManager.default.removeItem(at: e.0)
+            try? FileManager.default.removeItem(at: e.0.appendingPathExtension("meta"))
             total -= e.1
+        }
+    }
+
+    static func size(of url: URL) -> Int64 {
+        ((try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? NSNumber)?.int64Value ?? 0
+    }
+
+    static func loadHead(_ url: URL) -> FileHead? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(FileHead.self, from: data)
+    }
+
+    static func saveHead(_ head: FileHead, to url: URL) {
+        if let data = try? JSONEncoder().encode(head) {
+            try? data.write(to: url, options: .atomic)
         }
     }
 

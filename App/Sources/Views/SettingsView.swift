@@ -4,6 +4,7 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject var model: AppModel
     @State private var cleared = false
+    @State private var customGB = ""
 
     private let caps: [Int64] = [100 * 1024 * 1024, 500 * 1024 * 1024] + [1, 2, 5, 10, 20, 50, 100].map { Int64($0) * 1024 * 1024 * 1024 }
 
@@ -11,9 +12,17 @@ struct SettingsView: View {
         Form {
             Section {
                 Picker("Offline storage limit", selection: $model.storageCap) {
-                    ForEach(caps, id: \.self) { c in
+                    ForEach(capChoices, id: \.self) { c in
                         Text(Format.size(c) ?? "").tag(c)
                     }
+                }
+                HStack {
+                    Text("Custom limit (GB)")
+                    TextField("GB", text: $customGB)
+                        .keyboardType(.decimalPad)
+                        .multilineTextAlignment(.trailing)
+                    Button("Apply") { applyCustomCap() }
+                        .disabled(parsedCustomGB == nil)
                 }
                 LabeledContent("Used", value: Format.size(model.usedBytes) ?? "Nothing")
             } header: {
@@ -55,5 +64,26 @@ struct SettingsView: View {
             }
         }
         .navigationTitle("Settings")
+    }
+
+    private var capChoices: [Int64] {
+        var values = caps
+        if !values.contains(model.storageCap) {
+            values.append(model.storageCap)
+            values.sort()
+        }
+        return values
+    }
+
+    private var parsedCustomGB: Int64? {
+        let raw = customGB.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)
+        guard let g = Double(raw), g > 0, g <= 1000 else { return nil }
+        return Int64((g * 1024 * 1024 * 1024).rounded())
+    }
+
+    private func applyCustomCap() {
+        guard let value = parsedCustomGB else { return }
+        model.storageCap = value
+        customGB = ""
     }
 }

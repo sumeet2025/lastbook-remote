@@ -28,6 +28,9 @@
 		C5086DF033F11520B0CEC393 /* VideosView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F123997E1208ADA61B306F8D /* VideosView.swift */; };
 		D787CEEE65DF40F3FC902D78 /* AddServerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7349D25717013A786281D43B /* AddServerView.swift */; };
 		F2CD458FD1CCC74EDF78C64D /* LastbookRemoteKit in Frameworks */ = {isa = PBXBuildFile; productRef = E3D894DE9025A2FC921083DE /* LastbookRemoteKit */; };
+		C0FFB17F18F61DC31D8BD589 /* BackgroundDownloads.swift in Sources */ = {isa = PBXBuildFile; fileRef = 394DE865049E23407545F167 /* BackgroundDownloads.swift */; };
+		A296A73C188CA220EE4563F9 /* DeviceConditions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C6B4C0ED4B776FB623C6836 /* DeviceConditions.swift */; };
+		C84D67F4F80DBD11AC11D170 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = DCA03DE80EE96F945D66149F /* Localizable.xcstrings */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -54,6 +57,9 @@
 		D6A91D38CAF3FCCB5785E5B1 /* LastbookRemote.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = LastbookRemote.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		EE69A63ED387DCE8E0B49E58 /* QRScannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRScannerView.swift; sourceTree = "<group>"; };
 		F123997E1208ADA61B306F8D /* VideosView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideosView.swift; sourceTree = "<group>"; };
+		394DE865049E23407545F167 /* BackgroundDownloads.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundDownloads.swift; sourceTree = "<group>"; };
+		5C6B4C0ED4B776FB623C6836 /* DeviceConditions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceConditions.swift; sourceTree = "<group>"; };
+		DCA03DE80EE96F945D66149F /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -72,6 +78,7 @@
 			isa = PBXGroup;
 			children = (
 				8826F8782130A1B5262847A1 /* Assets.xcassets */,
+				DCA03DE80EE96F945D66149F /* Localizable.xcstrings */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -97,6 +104,8 @@
 			isa = PBXGroup;
 			children = (
 				28B3AE2527F072CDBF358DAE /* AppModel.swift */,
+				394DE865049E23407545F167 /* BackgroundDownloads.swift */,
+				5C6B4C0ED4B776FB623C6836 /* DeviceConditions.swift */,
 				88D8CB3D28439B3B966BBA6C /* LibrarySession.swift */,
 				53704DB5441508194D1B8341 /* ViewerCache.swift */,
 			);
@@ -235,6 +244,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				6D4EB21CAE283A3614E9FBD1 /* Assets.xcassets in Resources */,
+				C84D67F4F80DBD11AC11D170 /* Localizable.xcstrings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -247,6 +257,8 @@
 			files = (
 				D787CEEE65DF40F3FC902D78 /* AddServerView.swift in Sources */,
 				B68B2332C37892B372473604 /* AppModel.swift in Sources */,
+				C0FFB17F18F61DC31D8BD589 /* BackgroundDownloads.swift in Sources */,
+				A296A73C188CA220EE4563F9 /* DeviceConditions.swift in Sources */,
 				586C2F34BFE79FC6E3AE4827 /* BrowseViews.swift in Sources */,
 				6F95DD77F3724C19A9AD1F7A /* DownloadsView.swift in Sources */,
 				5E50A8711FEAF85970FE1834 /* ItemRow.swift in Sources */,
