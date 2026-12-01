@@ -4,7 +4,7 @@ A lightweight open-source iPhone and iPad client for viewing a [Lastbook](https:
 
 Lastbook is an offline knowledge library for Mac, Windows, and Linux. This app is a thin client: it does not install the library, content packs, or the on-device AI model. It reads the library already on your computer (or in a NAS folder that computer has mounted). You can optionally save individual videos or documents on the phone or tablet for later, away from home.
 
-**Status: v0.1 developer preview.** A universal SwiftUI app (iPhone and iPad, iOS 17+) that connects to a shared Lastbook library, browses and searches it, opens PDFs, text and web pages, streams videos, and saves single items for offline use. Not on the App Store; you build it yourself in Xcode. How to try it on your own devices: [TESTING.md](TESTING.md). Requirements: [docs/PRD.md](docs/PRD.md). Design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+**Status: v0.1 developer preview** on the `v0.1-app` branch ([PR #1](https://github.com/sumeet2025/lastbook-remote/pull/1); `main` is still the planning-only first commit until that PR is merged). A universal SwiftUI app (iPhone and iPad, iOS 17+) that connects to a shared Lastbook library, browses and searches it, opens PDFs, text and web pages, streams videos, and saves single items for offline use. The SwiftUI app has unit-tested Kit code; it still needs a first Xcode build and device pass (see [TESTING.md](TESTING.md) and the device test plan in [docs/PRD.md](docs/PRD.md)). Not on the App Store; you build it yourself in Xcode.
 
 ## Build
 
@@ -13,6 +13,7 @@ You need a Mac with Xcode 16 or later.
 ```bash
 git clone https://github.com/sumeet2025/lastbook-remote.git
 cd lastbook-remote
+git checkout v0.1-app
 cp Config/Local.xcconfig.example Config/Local.xcconfig   # then set DEVELOPMENT_TEAM and LASTBOOK_BUNDLE_ID_PREFIX
 open LastbookRemote.xcodeproj
 ```
@@ -52,8 +53,8 @@ Do not put the access link on the public internet. The server is plain HTTP with
 - Native **Browse** (shelves → collections → items, including courses), **Search** (`/api/find`, with highlighted matches), and **Videos** rows.
 - Native **PDF** viewing (PDFKit, opens at the matching page from a search), text and Markdown, and saved web pages.
 - **Video** with AVPlayer: streaming with Range seeking, Picture in Picture, AirPlay and background audio. AV1, VP9, WebM and MKV files that the device can't decode show a clear message instead of a black screen.
-- The host's own Lastbook web app in a **Lastbook** tab, for encyclopedias, maps, guides, and Chat if the host shares it.
-- **Save for offline** of single items: the size is shown first, downloads resume with HTTP Range, a storage cap (5 GB by default) refuses saves that would go over, and a **Downloaded** screen opens items with no network and deletes one or all.
+- The host's own Lastbook web app in a **Lastbook** tab, for encyclopedias, maps and guides. Chat appears there only when the host shares it and the model is running.
+- **Save for offline** of single items: the size, free space and (when needed) a cellular warning are shown first; downloads continue in the background and can resume with HTTP Range; a storage cap (5 GB by default, or a custom limit in Settings) refuses saves that would go over; a **Downloaded** screen opens items with no network and deletes one or all; a saved item also opens from Browse when you are offline.
 - A reconnect screen when the host is asleep, sharing is off, or the key changed.
 
 Later, when Lastbook adds them: automatic discovery on the local network, pairing tokens, a QR code shown by the host (the app can already scan one), HTTPS, host names, and H.264 copies of AV1 videos.
@@ -62,7 +63,7 @@ Later, when Lastbook adds them: automatic discovery on the local network, pairin
 
 1. **This repository** — requirements, architecture, and license. Done.
 2. **A first client** — connect with today's access link, show the library, open documents, and play and seek videos, including over Tailscale by IP. v0.1.
-3. **Save for offline** — individual items, a storage cap, and a Downloaded screen. v0.1; background downloads come later.
+3. **Save for offline** — individual items, a storage cap, a Downloaded screen, and background downloads. v0.1; staleness checks and saving a whole collection come later.
 4. **Easier pairing** — Bonjour discovery, pairing tokens, QR, and TLS, once those exist in Lastbook. Until then the app stays compatible with `server.py --lan` and with PR #343 as it is.
 
 ## Documentation

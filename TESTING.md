@@ -140,3 +140,7 @@ LASTBOOK_TEST_LINK='http://127.0.0.1:8890/?key=…' swift test   # with server.p
 ```
 
 The live tests expect the test library from step 1B (they look for its item IDs).
+
+## After the 1 Dec 2026 changes
+
+Pull `v0.1-app` and also walk through the device test plan in [docs/PRD.md](docs/PRD.md#review-findings--plan-dec-1-2026) (background downloads, opening a saved item from Browse in Airplane mode, Chat hidden when it is not shared, a large PDF over Tailscale, two libraries with the same name on the Downloaded screen, and a custom storage cap). If Xcode says a new Swift file is not in the target, run `xcodegen` from the repo root and open the project again.

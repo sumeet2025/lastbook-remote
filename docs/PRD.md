@@ -126,22 +126,64 @@ The person can download items from a shared library onto **this** iPhone or iPad
 
 ## Implementation status and plan
 
-What `LastbookRemoteKit` and the app have today (v0.1, PR #1 in this repo):
+What `LastbookRemoteKit` and the app have today (v0.1, PR #1, branch `v0.1-app`):
 
-- `LastbookClient`: header auth on every request, `keyedURL()` for AVPlayer/AirPlay, `webAppURL` for the web view, HEAD size, Range reads, error mapping for wrong key / not shared / host name / 404 / unreachable / ATS, and `AssistantStatus.chatAvailable`.
-- `OfflineStore` (actor): explicit save of one item, foreground download in 8 MiB `Range` chunks into a `.part` file that resumes, a storage cap checked before downloading, an index that survives relaunch, delete one / delete all, `isExcludedFromBackup` on the folder.
-- App: connect by paste, QR scan (VisionKit) or typing; Save for offline with size confirmation, progress and cancel; a Downloaded screen (storage used against the cap) that opens PDFs, text, web pages and videos with no network; videos that can't play are not offered for saving.
+- `LastbookClient`: header auth on every request, `keyedURL()` for AVPlayer/AirPlay, `webAppURL` for the web view, `head()` (Content-Length and Last-Modified), Range reads, error mapping for wrong key / not shared / host name / 404 / unreachable / ATS, and `AssistantStatus.chatAvailable`.
+- `OfflineStore` (actor): explicit save of one item, 8 MiB `Range` chunks into a `.part` file that resumes, a running storage cap (including when the size is unknown), an index that survives relaunch, delete one / delete all, `isExcludedFromBackup` on the folder, and `adoptDownloadedFile` so a background `URLSession` can hand a finished file to the store.
+- App: connect by paste, QR scan (VisionKit) or typing (the link's `http`/`https` scheme is kept); Save for offline with size, device free space, and cellular/constrained warnings; progress and cancel (cancel waits for the writer to close, then discards the partial); a Downloaded screen grouped by library id; saved items also open from Browse with no network; videos that can't play are not offered for saving, unless an H.264 sidecar path answers (see hook below); Chat controls in the Lastbook tab are hidden when `chatAvailable` is false, and status is re-checked when the app returns to the foreground; background `URLSession` downloads with `application(_:handleEventsForBackgroundURLSession:)`, Range fallback if that fails.
 
-Gaps to close, in order:
+Gaps still open, in order:
 
-1. **Background downloads**: move `OfflineStore` downloads to a background `URLSession` with a delegate, `resumeData`, and `application(_:handleEventsForBackgroundURLSession:)`; keep the Range-from-partial fallback.
-2. **Free space and cellular warnings**: device free space on the Downloaded screen and before a save; `NWPathMonitor` expensive/constrained check before large downloads.
-3. **Staleness**: store `Content-Length` and `Last-Modified` from `HEAD` in `SavedItem`; a "Check for updates" pass when connected; "Download again".
-4. **More content types**: encyclopedia articles (save the article HTML and the images it references), video transcripts and thumbnails beside saved videos.
-5. **Save whole collection / topic** with a total-size confirmation and a queue.
-6. **Delete all from one library** on the Downloaded screen.
-7. **Native Chat** (optional): only when `chatAvailable`; otherwise keep Chat inside the host's web UI tab.
-8. When Lastbook ships them: New key, pairing tokens, QR, Bonjour, TLS (then drop `NSAllowsArbitraryLoads`), MagicDNS, H.264 sidecars, file versions.
+1. **Staleness UI**: `head()` exists and `SavedItem` can store `Content-Length` / `Last-Modified`, but there is not yet a "Check for updates" pass or "Download again" on the Downloaded screen.
+2. **More content types**: encyclopedia articles (save the article HTML and the images it references), video transcripts and thumbnails beside saved videos.
+3. **Save whole collection / topic** with a total-size confirmation and a queue.
+4. **Delete all from one library** on the Downloaded screen.
+5. **Native Chat** (optional, later): only when `chatAvailable`. Until then, Chat stays in the host's web UI tab and is hidden there when it is not shared.
+6. When Lastbook ships them: New key, pairing tokens, a QR on the share page, Bonjour, TLS (then drop `NSAllowsArbitraryLoads`), MagicDNS, published H.264 sidecars on a shared path, file versions.
+7. **`docs/REMOTE-NAS.md`** (design only; still a deliverable).
+
+## Review findings & plan (Dec 1, 2026)
+
+A review of `v0.1-app` (then at `d734744`) found that the Kit tests had been run on Linux against `server.py --lan`, but the SwiftUI/UIKit/AVKit/PDFKit/WebKit app had never been compiled in Xcode or run on a simulator or device. The findings below are the plan for the work that followed on this branch. **Device verification is still on Sumeet:** build `v0.1-app` in Xcode and walk through the test plan at the end of this section (and TESTING.md).
+
+### Bugs that were in that review (fixed on this branch)
+
+- `AppModel.cancelSave` discarded the `.part` file while `OfflineStore.save` could still have a `FileHandle` open. Cancel now awaits the task, then discards. Cancel means the person does not want the file; a failed download that they did not cancel still leaves a partial for resume.
+- `OfflineStore` never checked the cap when the size was unknown. It now enforces a running cap on each chunk.
+- `DownloadsView` grouped by `serverName`, so two libraries with the same name merged. It now groups by server id.
+- `WKWebView.isInspectable` was on in Release builds. It is now `#if DEBUG` only.
+- `ViewerCache` downloaded the whole file with a 60-second timeout (large PDFs over Tailscale would fail), mapped every 403 to "access denied", and reused a cached file with no freshness check. It now streams with Range, uses `LastbookClient.check` for 403s, and re-downloads when `HEAD` Content-Length / Last-Modified disagree (and uses the cached file when the host is unreachable).
+- `AddServerView` dropped `https` from a pasted link and always saved `http`. The profile now keeps the link's scheme. Until Lastbook serves TLS, an `https` link to today's HTTP listener will fail with a clear connection error; public internet addresses are still refused.
+- `QRScannerView` did not re-check `DataScannerViewController.isAvailable` after a first-time camera grant.
+- `LastbookClient.url` force-unwrapped `URLComponents`. It now falls back without crashing.
+
+### Product defaults (open questions from the review)
+
+- **Chat.** When `chatAvailable` is false, hide Chat in the Lastbook web tab (hide the `#/ask` nav and banners, and bounce `#/ask` back to the library) and say "Chat isn't shared from this computer." Do not build a native Chat surface in v0.1; that is a later optional.
+- **`AssistantStatus.isShared`.** Keep the stricter check (`shared != false && available != false`). A missing `shared` key still means the host opted in (as PR #343 specifies). If the status also has `available == false`, treat Chat as not shared. `chatAvailable` still requires `online == true`.
+- **Storage cap.** Settings keeps the preset list and also accepts a custom limit in gigabytes. Lowering the cap does not delete items already saved. The default remains 5 GB.
+- **HTTPS.** Persist `http` or `https` from the access link (default `http`). Do not add a TLS-pinning client until Lastbook serves a certificate whose fingerprint can be pinned. Keep `NSAllowsArbitraryLoads` alone until then.
+- **H.264 sidecars.** Lastbook's local iPad app reads copies at `derived/video-compat/h264-v1/<id>.mp4`. That folder is **not** on the share allowlist today (`derived/` is 403). The client has a lookup hook: when a video is otherwise unplayable, `HEAD` that path (and any later documented shared path) and use it if the host serves it. If not, show "This video can't play on this device" and do not offer Save for offline. Do not invent a private sidecar protocol.
+
+### Upstream
+
+Build and test against [Lastbook PR #343](https://github.com/Immortal-Protocols/lastbook/pull/343). The Kit was originally verified at `499a6d0`. The PR head as of 28 Nov 2026, 11:24 AM IST is `553db4e800cc6b96535119fe621536b4fb9d7c07`. Re-run the live Kit tests (`LASTBOOK_TEST_LINK=… swift test`) and a device smoke test against that head (or newer) before treating the share switch as the supported host. Until #343 is merged, `python3 server.py --lan` from that branch remains the way to share.
+
+The access key still travels on plain HTTP, and in `?key=` on AVPlayer / AirPlay URLs. That is the supported path until pairing tokens and TLS exist. Do not put the link on the public internet.
+
+### Device test plan (Xcode, Sumeet's Mac)
+
+The app UI cannot be compiled on Linux. After pulling `v0.1-app`:
+
+1. Copy `Config/Local.xcconfig.example` to `Config/Local.xcconfig`, set the team and bundle id prefix, open `LastbookRemote.xcodeproj`, and build the **LastbookRemote** scheme for an iPhone simulator, an iPad simulator, and at least one physical device (iOS 17+).
+2. On the same Wi-Fi, share a library with `server.py --lan` or the #343 switch. Paste the access link, Test connection, browse, search, open a PDF, open a text/Markdown file, play and seek an H.264 video, and confirm an AV1/VP9/WebM/MKV file that this device cannot decode shows a message rather than a black screen.
+3. Repeat over Tailscale using the host's Tailscale IP (not a MagicDNS name). Open a large PDF (tens of MB or more) and confirm it loads (the old 60-second whole-file cache would fail here).
+4. Scan a locally generated QR of the access link (see TESTING.md). Deny camera once and confirm Settings is offered; grant it and confirm the scanner starts.
+5. Save a document and a playable video: confirm size, free space, and (on cellular or Low Data Mode) a warning for a large file; confirm a save over the cap is refused; send the app to the background mid-download and confirm it continues or resumes; cancel a download and confirm the partial is gone; open the saved item from **Browse** in Airplane mode, not only from Downloaded.
+6. With "Include Chat" off (the default, and always off for `server.py --lan`), confirm Chat is hidden in the Lastbook tab and the banner explains why. If the host can turn Chat on and the model is running, confirm Chat is visible after returning the app to the foreground.
+7. Wrong key → "access key not accepted"; stop sharing → reconnect screen; Downloaded still opens. Two libraries saved with the same name stay in separate Downloaded groups.
+
+Likely Xcode compile hot spots (this work was written without an iOS SDK): `BackgroundDownloads.swift` (background `URLSession` delegate and app-delegate adaptor), `DeviceConditions.swift` (`NWPathMonitor`, volume capacity keys), the `#/ask` hide script in `WebViews.swift`, and `project.pbxproj` after adding files (regenerate with `xcodegen` if a new file is missing from the target).
 
 ## NAS without a host (stretch, design only)
 
@@ -165,14 +207,15 @@ Connecting and browsing:
 - The library folder on an SMB share mounted on the host works end to end.
 - Every native request carries `X-Lastbook-Key`; video uses `?key=` and plays, seeks and AirPlays; the web view loads the access link, follows the 302, and keeps working with the cookie.
 - A wrong key shows the "access key not accepted" message (HTML 403); a route that isn't shared shows the "stays on the host computer" message (JSON 403); stopping sharing shows the reconnect screen. These are three different messages.
-- With "Include Chat" off on the host (the default), Chat is hidden; with it on and the model running, Chat is offered. The client never calls setup, update, or other local-only host endpoints.
-- Unplayable AV1 videos show a clear message, not a black screen.
+- With "Include Chat" off on the host (the default), Chat is hidden in the Lastbook web tab and the app says so; with it on and the model running, Chat is offered. Status is re-checked when the app returns to the foreground. The client never calls setup, update, or other local-only host endpoints.
+- Unplayable AV1 / VP9 / WebM / MKV videos show a clear message, not a black screen. If the host serves an H.264 sidecar on a shared path, that copy is used instead.
+- A saved document or video also opens from Browse (not only from the Downloaded tab) when the host is unreachable.
 
 Save on this device:
 
-- Saving a document and a video shows the size and space left first; after confirming, both appear on the Downloaded screen with their sizes, and open after the host is unreachable (Airplane mode). Search and Chat say they need the computer.
-- A large download on cellular or with low device storage shows a warning first. A save over the storage cap is refused with a clear message.
-- A download continues when the app is sent to the background and the screen locks, and finishes or resumes later; a download interrupted by the host sleeping resumes (Range) when the host is back.
+- Saving a document and a video shows the size, the space left under the cap, and the device's free space first; after confirming, both appear on the Downloaded screen with their sizes, and open after the host is unreachable (Airplane mode), including from Browse. Search and Chat say they need the computer.
+- A large download (over 200 MB) on a cellular or constrained network shows a warning first, as does a save that would leave little free space on the device. A save over the storage cap is refused with a clear message. Settings accepts a custom cap in gigabytes as well as the presets.
+- A download continues when the app is sent to the background and the screen locks (background `URLSession`), and finishes or resumes later; a download interrupted by the host sleeping resumes (Range) when the host is back. Cancelling a download discards the partial; a failure the person did not cancel leaves it for resume.
 - Deleting one saved item, all items from one library, or everything frees the space shown on the Downloaded screen.
 - Saved items are not in the device's iCloud backup and do not appear on the person's other devices.
 - When a saved document changes on the host, the item is marked as updated there and can be downloaded again.
